@@ -337,6 +337,7 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="app.css" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -380,6 +381,24 @@
     <span class="dedication-sub">click message to edit</span>
   </header>
 
+  <!-- Top-right subtle Admin button -->
+  <div class="top-actions">
+    <button id="openAdminBtn" class="icon-pill" type="button" title="Admin Panel" aria-label="Open Admin Panel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+      </svg>
+      <span>Admin</span>
+    </button>
+  </div>
+
+  <!-- Gentle floating invite prompt -->
+  <div id="inviteNudge" class="invite-nudge" role="status" aria-live="polite">
+    <span>May konting tanong ako para sa’yo</span>
+    <button id="nudgeOpenBtn" class="nudge-open" type="button">Sagutan</button>
+    <button id="nudgeCloseBtn" class="nudge-close" type="button" aria-label="Dismiss">&times;</button>
+  </div>
+
   <!-- Minimalist glassmorphism control bar -->
   <nav class="controls-shell" aria-label="Bouquet controls">
     <div id="hint" class="hint">drag to rotate · scroll to zoom</div>
@@ -397,8 +416,189 @@
         </svg>
         <span class="label">Re-bloom</span>
       </button>
+      <div class="divider" aria-hidden="true"></div>
+      <button id="openQuestionsBtn" class="btn btn-questions" type="button" title="Answer Questions">
+        <span id="qPulseDot" class="pulse-dot" aria-hidden="true"></span>
+        <span class="label">Questions</span>
+      </button>
     </div>
   </nav>
+
+  <!-- User Questionnaire Overlay -->
+  <div id="questionOverlay" class="overlay" role="dialog" aria-modal="true" aria-label="Questions for you">
+    <div class="glass-card">
+      <button id="closeQuestionBtn" class="card-close" type="button" aria-label="Close">&times;</button>
+      <div id="qModalContent"></div>
+    </div>
+  </div>
+
+  <!-- Admin Login Overlay -->
+  <div id="adminLoginOverlay" class="overlay" role="dialog" aria-modal="true" aria-label="Admin Login">
+    <div class="glass-card login-card">
+      <button id="closeAdminLoginBtn" class="card-close" type="button" aria-label="Close">&times;</button>
+      <div class="q-badge">Admin Access</div>
+      <h2 class="q-title">Sign In</h2>
+      <p class="q-subtitle">Ilagay ang admin username at password para makita ang mga sagot.</p>
+      <form id="adminLoginForm" class="login-form">
+        <div class="form-group">
+          <label class="field-label" for="adminUserInput">Username</label>
+          <input id="adminUserInput" class="field-input" type="text" autocomplete="username" placeholder="Enter username" required />
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="adminPassInput">Password</label>
+          <div class="pw-wrap">
+            <input id="adminPassInput" class="field-input" type="password" autocomplete="current-password" placeholder="Enter password" style="padding-right:58px;" required />
+            <button id="togglePwBtn" class="pw-toggle" type="button">Show</button>
+          </div>
+        </div>
+        <div id="adminLoginError" class="form-error"></div>
+        <button type="submit" class="action-btn primary full" style="margin-top:8px;">Login to Admin</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Admin Dashboard Overlay -->
+  <div id="adminDashOverlay" class="overlay overlay-admin" role="dialog" aria-modal="true" aria-label="Admin Dashboard">
+    <div class="glass-card admin-shell">
+      <button id="closeAdminDashBtn" class="card-close" type="button" aria-label="Close">&times;</button>
+      <div class="admin-header">
+        <div class="admin-heading">
+          <h2>Admin Dashboard</h2>
+          <p>Records ng mga sagot &middot; Digital Bouquet</p>
+        </div>
+        <div class="admin-header-actions">
+          <button id="adminBackBtn" class="action-btn sm" type="button">Back to Bouquet</button>
+          <button id="adminLogoutBtn" class="action-btn sm danger" type="button">Logout</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Total Responses</div>
+          <div id="statTotalRecords" class="stat-val">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Latest Sender</div>
+          <div id="statLatestName" class="stat-val">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Avg. Smile Meter</div>
+          <div id="statAvgSmile" class="stat-val">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Total Questions</div>
+          <div id="statTotalQuestions" class="stat-val">0</div>
+        </div>
+      </div>
+
+      <div class="admin-tabs" role="tablist">
+        <button class="admin-tab active" data-tab="records" type="button" role="tab">Records</button>
+        <button class="admin-tab" data-tab="questions" type="button" role="tab">Manage Questions</button>
+        <button class="admin-tab" data-tab="settings" type="button" role="tab">Settings</button>
+      </div>
+
+      <!-- Tab 1: Records -->
+      <section id="tabRecords">
+        <div class="toolbar">
+          <div class="toolbar-search">
+            <input id="recordsSearchInput" class="field-input" type="search" placeholder="Search by name or answer..." />
+          </div>
+          <div class="toolbar-actions">
+            <button id="exportCsvBtn" class="action-btn sm" type="button">Export CSV</button>
+            <button id="exportJsonBtn" class="action-btn sm" type="button">Export JSON</button>
+            <button id="importJsonBtn" class="action-btn sm" type="button">Import JSON</button>
+            <input id="importJsonInput" type="file" accept=".json,application/json" class="hidden" />
+            <button id="clearRecordsBtn" class="action-btn sm danger" type="button">Clear All</button>
+          </div>
+        </div>
+        <div id="recordsTableContainer"></div>
+      </section>
+
+      <!-- Tab 2: Manage Questions -->
+      <section id="tabQuestions" class="hidden">
+        <div class="toolbar">
+          <span style="font-size:13px;color:rgba(255,224,236,0.68);">Pwede kang magdagdag o mag-alis ng mga tanong para sa kanya.</span>
+          <button id="resetQuestionsBtn" class="action-btn sm" type="button">Reset Defaults</button>
+        </div>
+        <div id="qManagerList" class="q-manager-list"></div>
+
+        <div class="panel-box">
+          <h3>Add New Question</h3>
+          <form id="addQuestionForm" class="form-grid">
+            <div>
+              <label class="field-label" for="newQLabel">Question</label>
+              <input id="newQLabel" class="field-input" type="text" placeholder="Hal. Anong favorite song mo na nagpapaalala sa akin?" required />
+            </div>
+            <div class="form-row-2">
+              <div>
+                <label class="field-label" for="newQType">Answer Type</label>
+                <select id="newQType" class="field-select">
+                  <option value="text">Short Text</option>
+                  <option value="textarea">Long Message</option>
+                  <option value="choice">Multiple Choice</option>
+                  <option value="scale">1–10 Smile Scale</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="newQHint">Subtitle / Hint (optional)</label>
+                <input id="newQHint" class="field-input" type="text" placeholder="Maikling note sa ilalim ng tanong..." />
+              </div>
+            </div>
+            <div id="newQOptionsWrap" class="hidden">
+              <label class="field-label" for="newQOptions">Choices (one per line)</label>
+              <textarea id="newQOptions" class="field-textarea" placeholder="Oo naman!&#10;Syempre!&#10;Libre mo muna ako"></textarea>
+            </div>
+            <label class="checkbox-row">
+              <input id="newQRequired" type="checkbox" checked />
+              <span>Required question</span>
+            </label>
+            <div>
+              <button type="submit" class="action-btn primary">Add Question</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- Tab 3: Settings -->
+      <section id="tabSettings" class="hidden">
+        <div class="panel-box">
+          <h3>Bouquet Dedication Message</h3>
+          <form id="adminDedicationForm" class="form-grid">
+            <div>
+              <label class="field-label" for="adminDedicationInput">Displayed at the top of the bouquet</label>
+              <input id="adminDedicationInput" class="field-input" type="text" placeholder="sending digital flowers that never wilt" />
+            </div>
+            <div>
+              <button type="submit" class="action-btn primary">Save Dedication</button>
+            </div>
+          </form>
+        </div>
+        <div class="info-note">
+          <strong>Admin Credentials &amp; Storage Note:</strong><br />
+          • Para palitan ang username at password, i-edit ang <code>ADMIN_CONFIG</code> sa pinakataas ng file na <code>app.js</code>.<br />
+          • Ang mga records ay naka-save sa <code>localStorage</code> ng browser na ito (gumagana kahit offline). Kung ibang phone/device ang gagamitin niya, pwedeng i-click niya ang <em>Copy Answers</em> sa dulo, o sabihin mo lang sa akin kung gusto mo itong i-connect sa online database (gaya ng Firebase o Supabase).
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Record Detail Modal -->
+  <div id="recordDetailOverlay" class="overlay" style="z-index:40;" role="dialog" aria-modal="true" aria-label="Record details">
+    <div class="glass-card" style="max-width:580px;">
+      <button id="closeDetailBtn" class="card-close" type="button" aria-label="Close">&times;</button>
+      <div class="q-badge">Response Record</div>
+      <h2 id="detailName" class="q-title">Name</h2>
+      <p id="detailMeta" class="q-subtitle" style="margin-bottom:4px;"></p>
+      <div id="detailList" class="detail-list"></div>
+      <div class="q-footer">
+        <button id="detailDeleteBtn" class="action-btn danger" type="button">Delete Record</button>
+        <button id="detailCloseFooterBtn" class="action-btn primary" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="appToast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
     (() => {
@@ -1383,14 +1583,27 @@
         } catch (_) {}
       });
 
-      // Keyboard shortcuts (ignored while typing dedication)
+      // Keyboard shortcuts (ignored while typing or when an overlay is open)
       window.addEventListener('keydown', (e) => {
-        if (document.activeElement === dedicationEl) return;
+        const active = document.activeElement;
+        if (
+          active === dedicationEl ||
+          document.body.classList.contains('overlay-open') ||
+          (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable))
+        ) {
+          return;
+        }
         if (e.key === '1') setMode('word');
         else if (e.key === '2') setMode('ascii');
         else if (e.key === '3') setMode('glow');
         else if (e.key === 'r' || e.key === 'R') triggerRebloom();
       });
+
+      // Expose helpers for app.js
+      window.bouquetRebloom = triggerRebloom;
+      window.setBouquetDedication = (text) => {
+        dedicationEl.textContent = text;
+      };
 
       // ============================================================
       // Three-point lighting (in camera space so highlights glide smoothly)
@@ -1655,5 +1868,6 @@
       requestAnimationFrame(render);
     })();
   </script>
+  <script src="app.js"></script>
 </body>
 </html>
