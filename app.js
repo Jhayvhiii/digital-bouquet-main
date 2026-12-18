@@ -2,22 +2,25 @@
   'use strict';
 
   // ============================================================
-  // 1. ADMIN CREDENTIALS (Dito mo palitan ang username at password)
-  // ============================================================
-  const ADMIN_CONFIG = {
-    username: 'admin',
-    password: 'password123',
-  };
-
-  // ============================================================
-  // 2. CLOUD DATABASE (Supabase — para makita ang sagot kahit
-  //    sa ibang phone/device siya sumagot)
+  // 1. SUPABASE CONFIG (Para sa online database + Supabase Auth)
   //    Sundan ang SETUP-ONLINE.md para makuha ang URL at Key.
-  //    Kapag blanko, sa localStorage (same device) muna magse-save.
+  //    Gamitin ang Publishable key (sb_publishable_...) o legacy anon key.
+  //    HUWAG kailanman ilagay ang service_role / secret key dito!
+  //    Kapag blanko, sa Local Mode (same device) muna ito gagana.
   // ============================================================
   const SUPABASE_CONFIG = {
     url: '', // Hal: 'https://xxxxxxxxxxxx.supabase.co'
-    anonKey: '', // Hal: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'
+    publishableKey: '', // Hal: 'sb_publishable_...'
+  };
+
+  // ============================================================
+  // 2. LOCAL FALLBACK CREDENTIALS (Offline / Local Mode LANG)
+  //    Hindi ito ginagamit kapag may laman ang SUPABASE_CONFIG.
+  //    Sa online mode, Supabase Auth (email & password) ang gamit.
+  // ============================================================
+  const LOCAL_ADMIN_FALLBACK = {
+    username: 'admin',
+    password: 'password123',
   };
 
   // ============================================================
@@ -234,42 +237,38 @@
   }
 
   // ============================================================
-  // SUPABASE CLOUD STORAGE ADAPTER (REST API via fetch)
+  // SUPABASE CLIENT, AUTH & CLOUD STORAGE ADAPTER
   // ============================================================
+  let sbClient = null;
   let cloudConnected = false;
+  let currentAdminEmail = '';
+
+  function getSupabaseKey() {
+    return (SUPABASE_CONFIG.publishableKey || SUPABASE_CONFIG.anonKey || '').trim();
+  }
 
   function isCloudEnabled() {
-    return Boolean(SUPABASE_CONFIG.url.trim() && SUPABASE_CONFIG.anonKey.trim());
+    return Boolean(SUPABASE_CONFIG.url.trim() && getSupabaseKey());
   }
 
-  function supabaseBaseUrl() {
-    return SUPABASE_CONFIG.url.trim().replace(/\/+$/, '');
-  }
-
-  async function sbRequest(path, { method = 'GET', body, prefer } = {}) {
-    const headers = {
-      apikey: SUPABASE_CONFIG.anonKey.trim(),
-      Authorization: `Bearer ${SUPABASE_CONFIG.anonKey.trim()}`,
-    };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (prefer) headers['Prefer'] = prefer;
-
-    const res = await fetch(`${supabaseBaseUrl()}/rest/v1/${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`Supabase ${res.status}: ${text || res.statusText}`);
+  function getSupabase() {
+    if (!isCloudEnabled()) return null;
+    if (sbClient) return sbClient;
+    if (typeof window.supabase === 'undefined' || typeof window.supabase.createClient !== 'function') {
+      return null;
     }
-
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      return res.json();
-    }
-    return null;
+    sbClient = window.supabase.createClient(
+      SUPABASE_CONFIG.url.trim().replace(/\/+$/, ''),
+      getSupabaseKey(),
+      {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: false,
+        },
+      }
+    );
+    return sbClient;
   }
 
   function updateSyncBadge() {
@@ -279,12 +278,48 @@
       badge.textContent = 'Local Mode (Same Device)';
       badge.className = 'sync-badge local';
     } else if (cloudConnected) {
-      badge.textContent = 'Online Sync Active';
+      badge.textContent = 'Supabase Auth & Sync';
       badge.className = 'sync-badge online';
     } else {
-      badge.textContent = 'Connecting to Cloud...';
+      badge.textContent = 'Connecting to Supabase...';
       badge.className = 'sync-badge local';
     }
+  }
+
+  function configureLoginFormUI() {
+    const cloud = isCloudEnabled();
+    const userInput = $('adminUserInput');
+    $('adminLoginBadge').textContent = cloud ? 'Supabase Auth · Admin' : 'Local Mode · Admin';
+    $('adminLoginSubtitle').textContent = cloud
+      ? 'Mag-sign in gamit ang iyong Supabase Admin email at password.'
+      : 'Local mode: ilagay ang username at password mula sa LOCAL_ADMIN_FALLBACK.';
+    $('adminUserLabel').textContent = cloud ? 'Admin Email' : 'Username';
+    userInput.type = cloud ? 'email' : 'text';
+    userInput.autocomplete = cloud ? 'email' : 'username';
+    userInput.placeholder = cloud ? 'admin@example.com' : 'Enter username';
+  }
+
+  // Server-verified session + app_metadata.role check (never trusts user_metadata)
+  async function verifyAdminSession() {
+    if (!isCloudEnabled()) {
+      return isAdminLoggedIn() ? { ok: true, email: LOCAL_ADMIN_FALLBACK.username } : { ok: false };
+    }
+    const sb = getSupabase();
+    if (!sb) return { ok: false, error: 'Hindi na-load ang Supabase SDK. I-check ang internet connection.' };
+
+    const { data, error } = await sb.auth.getUser();
+    if (error || !data?.user) {
+      currentAdminEmail = '';
+      return { ok: false };
+    }
+    const role = data.user.app_metadata?.role;
+    if (role !== 'admin') {
+      currentAdminEmail = '';
+      await sb.auth.signOut();
+      return { ok: false, error: 'Walang admin permission ang account na ito (kailangan ng app_metadata.role = "admin").' };
+    }
+    currentAdminEmail = data.user.email || '';
+    return { ok: true, email: currentAdminEmail, user: data.user };
   }
 
   function mapRowToRecord(row) {
@@ -308,9 +343,11 @@
   }
 
   async function syncSettingsFromCloud() {
-    if (!isCloudEnabled()) return;
+    const sb = getSupabase();
+    if (!sb) return;
     try {
-      const rows = await sbRequest('bouquet_settings?select=key,value');
+      const { data: rows, error } = await sb.from('bouquet_settings').select('key,value');
+      if (error) throw error;
       cloudConnected = true;
       updateSyncBadge();
       if (!Array.isArray(rows)) return;
@@ -335,23 +372,31 @@
 
   async function saveSettingToCloud(key, value) {
     if (!isCloudEnabled()) return;
-    await sbRequest('bouquet_settings', {
-      method: 'POST',
-      prefer: 'resolution=merge-duplicates',
-      body: { key, value, updated_at: new Date().toISOString() },
-    });
+    const sb = getSupabase();
+    if (!sb) throw new Error('Supabase SDK not loaded');
+    const { error } = await sb
+      .from('bouquet_settings')
+      .upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    if (error) throw error;
   }
 
   async function deleteSettingFromCloud(key) {
     if (!isCloudEnabled()) return;
-    await sbRequest(`bouquet_settings?key=eq.${encodeURIComponent(key)}`, {
-      method: 'DELETE',
-    });
+    const sb = getSupabase();
+    if (!sb) throw new Error('Supabase SDK not loaded');
+    const { error } = await sb.from('bouquet_settings').delete().eq('key', key);
+    if (error) throw error;
   }
 
   async function fetchRecords() {
     if (!isCloudEnabled()) return getLocalRecords();
-    const rows = await sbRequest('bouquet_records?select=*&order=created_at.desc');
+    const sb = getSupabase();
+    if (!sb) throw new Error('Supabase SDK not loaded');
+    const { data: rows, error } = await sb
+      .from('bouquet_records')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
     cloudConnected = true;
     updateSyncBadge();
     const records = Array.isArray(rows) ? rows.map(mapRowToRecord) : [];
@@ -366,32 +411,35 @@
     saveJSON(KEYS.records, local);
 
     if (!isCloudEnabled()) return { savedToCloud: false };
-    await sbRequest('bouquet_records', {
-      method: 'POST',
-      body: mapRecordToRow(record),
-    });
+    const sb = getSupabase();
+    if (!sb) throw new Error('Supabase SDK not loaded');
+    // Note: Do NOT chain .select() because anon role only has INSERT permission under RLS
+    const { error } = await sb.from('bouquet_records').insert(mapRecordToRow(record));
+    if (error) throw error;
     cloudConnected = true;
     updateSyncBadge();
     return { savedToCloud: true };
   }
 
   async function removeRecordById(id) {
+    if (isCloudEnabled()) {
+      const sb = getSupabase();
+      if (!sb) throw new Error('Supabase SDK not loaded');
+      const { error } = await sb.from('bouquet_records').delete().eq('id', id);
+      if (error) throw error;
+    }
     const local = getLocalRecords().filter((r) => r.id !== id);
     saveJSON(KEYS.records, local);
-    if (isCloudEnabled()) {
-      await sbRequest(`bouquet_records?id=eq.${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      });
-    }
   }
 
   async function clearAllRecordsStore() {
-    saveJSON(KEYS.records, []);
     if (isCloudEnabled()) {
-      await sbRequest('bouquet_records?id=neq.__none__', {
-        method: 'DELETE',
-      });
+      const sb = getSupabase();
+      if (!sb) throw new Error('Supabase SDK not loaded');
+      const { error } = await sb.from('bouquet_records').delete().neq('id', '__none__');
+      if (error) throw error;
     }
+    saveJSON(KEYS.records, []);
   }
 
   // ============================================================
@@ -759,15 +807,19 @@
   let searchQuery = '';
   let cachedAdminRecords = [];
 
-  function openAdminEntry() {
+  async function openAdminEntry() {
     hideNudge();
     closeQuestionModal();
-    if (isAdminLoggedIn()) {
+    configureLoginFormUI();
+
+    const check = await verifyAdminSession();
+    if (check.ok) {
       openAdminDashboard();
     } else {
+      $('adminDashOverlay').classList.remove('open');
       $('adminUserInput').value = '';
       $('adminPassInput').value = '';
-      $('adminLoginError').textContent = '';
+      $('adminLoginError').textContent = check.error || '';
       $('adminLoginOverlay').classList.add('open');
       syncBodyOverlayClass();
       setTimeout(() => $('adminUserInput').focus(), 80);
@@ -780,24 +832,78 @@
     syncBodyOverlayClass();
   }
 
-  function handleAdminLogin(e) {
+  async function handleAdminLogin(e) {
     e.preventDefault();
     const u = $('adminUserInput').value.trim();
     const p = $('adminPassInput').value;
+    const submitBtn = $('adminLoginSubmitBtn');
+    $('adminLoginError').textContent = '';
 
-    if (u === ADMIN_CONFIG.username && p === ADMIN_CONFIG.password) {
-      setAdminLoggedIn(true);
+    if (!isCloudEnabled()) {
+      if (u === LOCAL_ADMIN_FALLBACK.username && p === LOCAL_ADMIN_FALLBACK.password) {
+        setAdminLoggedIn(true);
+        currentAdminEmail = u;
+        $('adminLoginOverlay').classList.remove('open');
+        openAdminDashboard();
+        showToast('Welcome back, Admin (Local Mode)!');
+      } else {
+        $('adminLoginError').textContent = 'Maling username o password.';
+        $('adminPassInput').value = '';
+        $('adminPassInput').focus();
+      }
+      return;
+    }
+
+    const sb = getSupabase();
+    if (!sb) {
+      $('adminLoginError').textContent = 'Hindi na-load ang Supabase SDK. I-check ang internet connection.';
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Signing in...';
+    try {
+      const { data, error } = await sb.auth.signInWithPassword({ email: u, password: p });
+      if (error || !data?.user) {
+        $('adminLoginError').textContent = error?.message || 'Maling email o password.';
+        $('adminPassInput').value = '';
+        $('adminPassInput').focus();
+        return;
+      }
+
+      if (data.user.app_metadata?.role !== 'admin') {
+        await sb.auth.signOut();
+        $('adminLoginError').textContent = 'Walang admin permission ang account na ito.';
+        $('adminPassInput').value = '';
+        return;
+      }
+
+      currentAdminEmail = data.user.email || u;
       $('adminLoginOverlay').classList.remove('open');
       openAdminDashboard();
       showToast('Welcome back, Admin!');
-    } else {
-      $('adminLoginError').textContent = 'Maling username o password.';
-      $('adminPassInput').value = '';
-      $('adminPassInput').focus();
+    } catch (err) {
+      console.error('Login error:', err);
+      $('adminLoginError').textContent = 'Nagkaproblema habang nagla-login. Pakisubukan ulit.';
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Login to Admin';
     }
   }
 
   async function openAdminDashboard() {
+    // Protected route guard: verify session before rendering dashboard
+    const check = await verifyAdminSession();
+    if (!check.ok) {
+      openAdminEntry();
+      return;
+    }
+    const sub = $('adminSubheading');
+    if (sub) {
+      sub.textContent = isCloudEnabled()
+        ? `Signed in as ${check.email} · Digital Bouquet`
+        : 'Records ng mga sagot · Local Mode';
+    }
     $('adminDashOverlay').classList.add('open');
     syncBodyOverlayClass();
     updateSyncBadge();
@@ -838,8 +944,18 @@
     syncBodyOverlayClass();
   }
 
-  function logoutAdmin() {
+  async function logoutAdmin() {
     setAdminLoggedIn(false);
+    currentAdminEmail = '';
+    cachedAdminRecords = [];
+    const sb = getSupabase();
+    if (sb) {
+      try {
+        await sb.auth.signOut();
+      } catch (err) {
+        console.warn('Sign out error:', err);
+      }
+    }
     closeAdminDashboard();
     showToast('Nag-logout ka na.');
   }
@@ -1085,11 +1201,12 @@
           }
         }
         if (toAdd.length > 0 && isCloudEnabled()) {
-          await sbRequest('bouquet_records', {
-            method: 'POST',
-            prefer: 'resolution=ignore-duplicates',
-            body: toAdd.map(mapRecordToRow),
-          });
+          const sb = getSupabase();
+          if (!sb) throw new Error('Supabase SDK not loaded');
+          const { error } = await sb
+            .from('bouquet_records')
+            .upsert(toAdd.map(mapRecordToRow), { onConflict: 'id', ignoreDuplicates: true });
+          if (error) throw error;
         }
         cachedAdminRecords = [...toAdd, ...cachedAdminRecords].sort(
           (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
@@ -1266,7 +1383,23 @@
   // ============================================================
   function init() {
     // Sync cloud dedication/questions in the background on load
+    configureLoginFormUI();
     syncSettingsFromCloud();
+
+    // Listen for auth state changes (auto-close protected dashboard on sign-out)
+    const sb = getSupabase();
+    if (sb) {
+      sb.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_OUT') {
+          currentAdminEmail = '';
+          cachedAdminRecords = [];
+          if ($('adminDashOverlay').classList.contains('open')) {
+            closeAdminDashboard();
+            showToast('Nag-expire o nag-sign out ang session mo.');
+          }
+        }
+      });
+    }
 
     // User buttons
     $('openQuestionsBtn').addEventListener('click', openQuestionModal);

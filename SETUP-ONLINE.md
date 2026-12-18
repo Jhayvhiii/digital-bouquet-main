@@ -1,68 +1,78 @@
-# Paano Gawing Public Website (Para Makita ang Sagot Kahit sa Ibang Device)
+# Paano Gawing Public Website + Supabase Auth (Protected Admin)
 
-Handa na ang website na ito para sa **online cloud sync** gamit ang **Supabase** (libre) at **GitHub Pages / Vercel** (libre). Sundan lang ang 3 steps na ito (~5 minutes lang).
-
----
-
-## Step 1: Gumawa ng Libreng Database sa Supabase
-
-1. Pumunta sa [supabase.com](https://supabase.com) at mag-sign up / log in (pwedeng gamit ang GitHub o Google).
-2. I-click ang **New project**, lagyan ng pangalan (hal. `digital-bouquet`), mag-set ng kahit anong database password, piliin ang pinakamalapit na region (hal. `Singapore`), tapos i-click ang **Create new project**.
-3. Hintayin matapos ang setup (~1 minute).
-4. Sa left sidebar, i-click ang **SQL Editor** -> **New query**.
-5. Buksan ang file na `supabase-setup.sql` sa folder na ito, i-copy **lahat**, i-paste sa SQL Editor, at i-click ang **Run**.
+Handa na ang website na ito para sa **online cloud sync** at **secure Supabase Auth** (libre).
+- **Public (girlfriend / nililigawan):** pwedeng mag-submit ng sagot nang walang login, pero **hindi** makakabasa ng sagot ng iba (`INSERT` only).
+- **Admin (ikaw):** naka-protect ang `#admin` route at database records gamit ang **Supabase Auth + `app_metadata.role = "admin"`** + **Row Level Security (RLS)**. Walang hardcoded password sa public website!
 
 ---
 
-## Step 2: Ilagay ang URL at API Key sa `app.js`
+## Step 1: Gumawa ng Supabase Project at Tables
 
-1. Sa Supabase left sidebar, pumunta sa **Project Settings** (gear icon) -> **API** (o **API Keys**).
-2. I-copy ang dalawang ito:
-   - **Project URL** (hal. `https://abcdefghijkl.supabase.co`)
-   - **anon public** key (yung mahabang string na nagsisimula sa `eyJ...` o `sb_publishable_...`)
-3. Buksan ang `app.js` at i-paste sa pinakataas (`SUPABASE_CONFIG`):
+1. Pumunta sa [supabase.com](https://supabase.com) at gumawa ng libreng project (hal. `digital-bouquet`, region: `Singapore`).
+2. Sa left sidebar, i-click ang **SQL Editor** -> **New query**.
+3. Buksan ang `supabase-setup.sql`, i-copy **lahat**, i-paste sa SQL Editor, at i-click ang **Run**.
+
+---
+
+## Step 2: Gumawa ng Admin Account (Supabase Auth)
+
+1. Sa Supabase left sidebar, pumunta sa **Authentication** -> **Users**.
+2. I-click ang **Add user** -> **Create new user**.
+3. Ilagay ang **Email** at **Password** mo, i-check ang **Auto Confirm User**, tapos i-click ang **Create user**.
+4. Bumalik sa **SQL Editor** -> **New query**, palitan ng email mo, at i-run ito para maging `admin` ang account mo:
+   ```sql
+   update auth.users
+   set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"role":"admin"}'::jsonb
+   where email = 'your-admin-email@example.com';
+   ```
+   *(Importante: kung naka-login ka na bago mo ito i-run, mag-logout at mag-login ulit para ma-refresh ang JWT token.)*
+5. *(Recommended)* I-off ang public sign-ups para ikaw lang ang may account: **Authentication** -> **Sign In / Providers** -> i-toggle OFF ang **Allow new users to sign up**.
+
+---
+
+## Step 3: Ilagay ang URL at Publishable Key sa `app.js`
+
+1. Sa Supabase left sidebar, pumunta sa **Project Settings** -> **API** (o **API Keys**).
+2. I-copy ang:
+   - **Project URL** (`https://xxxxxxxxxxxx.supabase.co`)
+   - **Publishable key** (`sb_publishable_...`) — *Huwag kailanman ilagay ang `service_role` o `secret` key!*
+3. Buksan ang `app.js` at i-paste sa `SUPABASE_CONFIG`:
 
 ```js
 const SUPABASE_CONFIG = {
   url: 'https://YOUR-PROJECT-ID.supabase.co',
-  anonKey: 'YOUR-ANON-PUBLIC-KEY',
+  publishableKey: 'sb_publishable_...',
 };
 ```
 
-4. *(Optional pero recommended)* Palitan mo na rin ang `username` at `password` sa `ADMIN_CONFIG` sa pinakataas ng `app.js`.
-5. I-save ang `app.js`.
+4. I-save ang `app.js`.
 
 ---
 
-## Step 3: I-publish ang Website Online (Libre)
+## Step 4: I-publish ang Website Online (Libre)
 
 Siguraduhing **lahat ng 3 files** ay naka-upload/push: `index.html`, `app.css`, at `app.js`.
 
-### Option A: GitHub Pages (Pinakamadali)
-1. Gumawa ng **Public** repository sa [github.com/new](https://github.com/new) (hal. `digital-bouquet`).
-2. I-push ang files mula sa folder na ito (PowerShell):
+### Option A: GitHub Pages
+1. Gumawa ng **Public** repo sa [github.com/new](https://github.com/new) (hal. `digital-bouquet`).
+2. I-run sa PowerShell sa loob ng folder na ito:
    ```powershell
    git add index.html app.css app.js
-   git commit -m "Publish digital bouquet with online sync"
+   git commit -m "Add Supabase Auth and protected admin dashboard"
    git branch -M main
    git remote add origin https://github.com/USERNAME-MO/digital-bouquet.git
    git push -u origin main
    ```
-3. Sa GitHub repo mo, pumunta sa **Settings** -> **Pages**.
-4. Sa ilalim ng **Build and deployment** -> **Source**, piliin ang **Deploy from a branch**, piliin ang `main` / `/ (root)`, tapos i-click ang **Save**.
-5. Pagkalipas ng 1–2 minutes, makukuha mo na ang public link mo:
-   `https://USERNAME-MO.github.io/digital-bouquet/`
+3. Sa GitHub repo -> **Settings** -> **Pages** -> **Deploy from a branch** -> `main` / `/ (root)` -> **Save**.
+4. Ang public link mo: `https://USERNAME-MO.github.io/digital-bouquet/`
 
 ### Option B: Vercel / Netlify Drop
-- Pwede mong i-connect ang GitHub repo mo sa [vercel.com](https://vercel.com) (libre, automatic re-deploy kapag nag-push ka), o i-drag-and-drop ang buong folder sa [app.netlify.com/drop](https://app.netlify.com/drop).
+- I-connect ang GitHub repo sa [vercel.com](https://vercel.com), o i-drag-and-drop ang folder sa [app.netlify.com/drop](https://app.netlify.com/drop).
 
 ---
 
-## Step 4: Paano Gamitin & I-check ang Sagot Niya
+## Step 5: Paano Gamitin
 
 - **I-send sa kanya:** `https://YOUR-PUBLIC-LINK/`
-- **Para makita mo ang sagot niya** (kahit nasa sarili mong phone/laptop ka):
-  1. Buksan ang `https://YOUR-PUBLIC-LINK/#admin` (o i-click ang **Admin** lock button sa top-right).
-  2. Mag-log in gamit ang username at password mo sa `ADMIN_CONFIG`.
-  3. Makikita mo ang green badge na **`Online Sync Active`**. I-click ang **Refresh** anumang oras para makita ang mga bagong sagot.
-  4. Kapag nag-edit ka ng **Questions** o **Dedication Message** sa Admin, automatic na rin itong magbabago sa phone niya!
+- **Para makita ang sagot niya:** buksan ang `https://YOUR-PUBLIC-LINK/#admin` (o i-click ang **Admin** lock icon sa top-right) at mag-sign in gamit ang **Supabase Admin email at password** mo.
+- Makikita mo ang green badge na **`Supabase Auth & Sync`**. I-click ang **Refresh** anumang oras para sa bagong sagot.
