@@ -13,9 +13,27 @@ for (const file of ['index.html', 'app.css', 'app.js']) {
 }
 
 // Inject Vercel environment variables into dist/config.js
+// Accepts standard public Supabase env var names (NEVER reads service_role/secret keys)
+const url = (
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  process.env.VITE_SUPABASE_URL ||
+  ''
+).trim();
+
+const publishableKey = (
+  process.env.SUPABASE_PUBLISHABLE_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  ''
+).trim();
+
 const config = {
-  SUPABASE_URL: (process.env.SUPABASE_URL || '').trim(),
-  SUPABASE_PUBLISHABLE_KEY: (process.env.SUPABASE_PUBLISHABLE_KEY || '').trim(),
+  SUPABASE_URL: url,
+  SUPABASE_PUBLISHABLE_KEY: publishableKey,
 };
 
 fs.writeFileSync(
@@ -24,5 +42,6 @@ fs.writeFileSync(
   'utf8'
 );
 
-const configured = Boolean(config.SUPABASE_URL && config.SUPABASE_PUBLISHABLE_KEY);
-console.log(`Built dist/ (Supabase env configured: ${configured})`);
+console.log(
+  `Built dist/ | SUPABASE_URL: ${url ? 'OK' : 'MISSING'} | SUPABASE_PUBLISHABLE_KEY: ${publishableKey ? 'OK' : 'MISSING'}`
+);
