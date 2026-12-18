@@ -85,6 +85,13 @@
       required: true,
     },
     {
+      id: 'q_date_ask',
+      type: 'date_ask',
+      label: 'Pumapayag ka bang makipag-date sa akin?',
+      hint: 'Piliin mo nang mabuti ang sagot mo (ingat, medyo mailap yung Hindi).',
+      required: true,
+    },
+    {
       id: 'q_date',
       type: 'choice',
       label: 'Kung yayayain kita sa next date natin, saan mo gusto?',
@@ -140,6 +147,47 @@
     9: 'Halos perfect na, konting-konti na lang!',
     10: '10/10! Mission accomplished!',
   };
+
+  const DODGE_MESSAGES = [
+    'Ay, umiilag yung Hindi!',
+    'Bakit mo hinahabol yung Hindi? Nandito yung Oo oh!',
+    'Hindi ka makakatakas haha, try again!',
+    'Lumalaki na yung Oo, sign na ’yan!',
+    'Pati yung button alam na dapat Oo ang sagot!',
+  ];
+
+  const PERSUADE_STEPS = [
+    {
+      question: 'Sigurado ka bang tatanggihan mo yung date na libre ko ang favorite food mo?',
+      yes: 'Sige na nga, OO na!',
+      no: 'Hmm, pag-iisipan ko pa',
+      chance: '99%',
+    },
+    {
+      question: 'Paano kung may kasamang coffee / milk tea at unli kwentuhan?',
+      yes: 'Oo na, game ako!',
+      no: 'Hindi pa rin haha',
+      chance: '99.5%',
+    },
+    {
+      question: 'Promise, gagawin kong sobrang saya at memorable yung araw na ’yon. One chance?',
+      yes: 'Okay, sige OO!',
+      no: 'Kulang pa sa lambing',
+      chance: '99.9%',
+    },
+    {
+      question: 'Tignan mo naman yung 3D bouquet na ginawa ko para sa’yo... payag ka na ba?',
+      yes: 'Sige na nga, payag na!',
+      no: 'Last na, ayaw ko talaga',
+      chance: '100%',
+    },
+    {
+      question: 'Haha naubos na yung "Hindi" button — ibig sabihin tadhana na talagang mag-date tayo!',
+      yes: 'OO NAMAN! Date na tayo',
+      no: null,
+      chance: '∞',
+    },
+  ];
 
   // ============================================================
   // HELPERS
@@ -235,7 +283,8 @@
       $('questionOverlay').classList.contains('open') ||
       $('adminLoginOverlay').classList.contains('open') ||
       $('adminDashOverlay').classList.contains('open') ||
-      $('recordDetailOverlay').classList.contains('open');
+      $('recordDetailOverlay').classList.contains('open') ||
+      $('persuadeOverlay').classList.contains('open');
     document.body.classList.toggle('overlay-open', anyOpen);
   }
 
@@ -464,6 +513,9 @@
     qState.step = -1;
     qState.lastSavedRecord = null;
     qState.isSubmitting = false;
+    dateAskState.dodges = 0;
+    dateAskState.noClicks = 0;
+    dateAskState.persuadeIdx = 0;
     renderQuestionStep();
     $('questionOverlay').classList.add('open');
     syncBodyOverlayClass();
@@ -471,7 +523,61 @@
 
   function closeQuestionModal() {
     $('questionOverlay').classList.remove('open');
+    closePersuadeModal();
     syncBodyOverlayClass();
+  }
+
+  // Track playful "Hindi" dodge/click stats per session
+  const dateAskState = {
+    questionId: null,
+    dodges: 0,
+    noClicks: 0,
+    persuadeIdx: 0,
+  };
+
+  function openPersuadeModal(questionId) {
+    dateAskState.questionId = questionId;
+    dateAskState.noClicks += 1;
+    renderPersuadeStep();
+    $('persuadeOverlay').classList.add('open');
+    syncBodyOverlayClass();
+  }
+
+  function closePersuadeModal() {
+    const el = $('persuadeOverlay');
+    if (el) el.classList.remove('open');
+    syncBodyOverlayClass();
+  }
+
+  function renderPersuadeStep() {
+    const step = PERSUADE_STEPS[Math.min(dateAskState.persuadeIdx, PERSUADE_STEPS.length - 1)];
+    const total = PERSUADE_STEPS.length;
+    $('persuadeBadge').textContent = `Wait Lang · ${Math.min(dateAskState.persuadeIdx + 1, total)}/${total}`;
+    $('persuadeTries').textContent = dateAskState.noClicks + dateAskState.dodges;
+    $('persuadeChance').textContent = step.chance;
+    $('persuadeQuestion').textContent = step.question;
+
+    const yesBtn = $('persuadeYesBtn');
+    const noBtn = $('persuadeNoBtn');
+    const scale = 1 + Math.min(dateAskState.persuadeIdx * 0.06, 0.22);
+    yesBtn.textContent = step.yes;
+    yesBtn.style.transform = `scale(${scale.toFixed(2)})`;
+
+    if (step.no) {
+      noBtn.classList.remove('hidden');
+      noBtn.textContent = step.no;
+    } else {
+      noBtn.classList.add('hidden');
+    }
+  }
+
+  function acceptDateAsk(questionId) {
+    const tries = dateAskState.noClicks + dateAskState.dodges;
+    qState.answers[questionId] =
+      tries > 0 ? `Oo naman! (sinubukang mag-Hindi ng ${tries}x)` : 'Oo naman!';
+    closePersuadeModal();
+    renderQuestionStep();
+    showToast('Yay! Date confirmed!');
   }
 
   function renderQuestionStep() {
@@ -528,6 +634,9 @@
       $('qAnswerAgainBtn').addEventListener('click', () => {
         qState.answers = {};
         qState.step = 0;
+        dateAskState.dodges = 0;
+        dateAskState.noClicks = 0;
+        dateAskState.persuadeIdx = 0;
         renderQuestionStep();
       });
       $('qCopySummaryBtn').addEventListener('click', copyLastSummary);
@@ -593,6 +702,21 @@
           </div>
         </div>
       `;
+    } else if (q.type === 'date_ask') {
+      const accepted = Boolean(currentVal);
+      inputHtml = `
+        <div class="magnetic-arena" id="magArena">
+          <button type="button" id="magYesBtn" class="mag-btn mag-btn-yes ${accepted ? 'accepted' : ''}">
+            ${accepted ? 'Yay! Oo naman!' : 'Oo naman!'}
+          </button>
+          <button type="button" id="magNoBtn" class="mag-btn mag-btn-no ${accepted ? 'hidden' : ''}">
+            Hindi muna...
+          </button>
+        </div>
+        <div class="mag-status" id="magStatus">
+          ${accepted ? escapeHtml(currentVal) : 'I-click ang "Oo naman!" para makapagpatuloy.'}
+        </div>
+      `;
     }
 
     body.innerHTML = `
@@ -643,6 +767,102 @@
         $('qScaleVal').textContent = v;
         $('qScaleCap').textContent = SMILE_CAPTIONS[v] || '';
       });
+    } else if (q.type === 'date_ask') {
+      const arena = $('magArena');
+      const yesBtn = $('magYesBtn');
+      const noBtn = $('magNoBtn');
+      const status = $('magStatus');
+      const accepted = Boolean(currentVal);
+
+      yesBtn.addEventListener('click', () => {
+        if (!qState.answers[q.id]) {
+          acceptDateAsk(q.id);
+        }
+      });
+
+      if (!accepted) {
+        const getYesScale = () => 1 + Math.min((dateAskState.dodges + dateAskState.noClicks) * 0.055, 0.34);
+
+        const dodgeNoButton = (pointerX, pointerY) => {
+          const rect = arena.getBoundingClientRect();
+          const padX = Math.max(58, noBtn.offsetWidth / 2 + 12);
+          const padY = Math.max(28, noBtn.offsetHeight / 2 + 12);
+          const minX = padX;
+          const maxX = Math.max(padX, rect.width - padX);
+          const minY = padY;
+          const maxY = Math.max(padY, rect.height - padY);
+
+          const yesRect = yesBtn.getBoundingClientRect();
+          const yesCx = yesRect.left - rect.left + yesRect.width / 2;
+          const yesCy = yesRect.top - rect.top + yesRect.height / 2;
+
+          let bestX = maxX;
+          let bestY = minY;
+          let bestScore = -1;
+
+          for (let i = 0; i < 14; i++) {
+            const cx = minX + Math.random() * (maxX - minX);
+            const cy = minY + Math.random() * (maxY - minY);
+            const dPointer = pointerX !== null ? Math.hypot(cx - pointerX, cy - pointerY) : 120;
+            const dYes = Math.hypot(cx - yesCx, cy - yesCy);
+            const score = Math.min(dPointer, 160) + (dYes > 95 ? 100 : dYes * 0.4);
+            if (score > bestScore) {
+              bestScore = score;
+              bestX = cx;
+              bestY = cy;
+            }
+          }
+
+          noBtn.style.left = `${bestX}px`;
+          noBtn.style.top = `${bestY}px`;
+          dateAskState.dodges += 1;
+          yesBtn.style.transform = `translate(-50%, -50%) scale(${getYesScale().toFixed(2)})`;
+          status.textContent = DODGE_MESSAGES[(dateAskState.dodges - 1) % DODGE_MESSAGES.length];
+        };
+
+        // Magnetic pull toward "Oo" + repel away from "Hindi"
+        arena.addEventListener('pointermove', (e) => {
+          if (e.pointerType !== 'mouse') return;
+          const rect = arena.getBoundingClientRect();
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+
+          // Pull "Oo" gently toward cursor when nearby
+          const yesRect = yesBtn.getBoundingClientRect();
+          const yCx = yesRect.left - rect.left + yesRect.width / 2;
+          const yCy = yesRect.top - rect.top + yesRect.height / 2;
+          const dyx = px - yCx;
+          const dyy = py - yCy;
+          const dYes = Math.hypot(dyx, dyy);
+          const baseScale = getYesScale();
+          if (dYes < 130) {
+            const strength = (1 - dYes / 130) * 18;
+            const tx = (dyx / (dYes || 1)) * strength;
+            const ty = (dyy / (dYes || 1)) * strength;
+            yesBtn.style.transform = `translate(calc(-50% + ${tx.toFixed(1)}px), calc(-50% + ${ty.toFixed(1)}px)) scale(${baseScale.toFixed(2)})`;
+          } else {
+            yesBtn.style.transform = `translate(-50%, -50%) scale(${baseScale.toFixed(2)})`;
+          }
+
+          // Dodge "Hindi" when cursor gets close
+          const noRect = noBtn.getBoundingClientRect();
+          const nCx = noRect.left - rect.left + noRect.width / 2;
+          const nCy = noRect.top - rect.top + noRect.height / 2;
+          if (Math.hypot(px - nCx, py - nCy) < 76) {
+            dodgeNoButton(px, py);
+          }
+        });
+
+        arena.addEventListener('pointerleave', () => {
+          yesBtn.style.transform = `translate(-50%, -50%) scale(${getYesScale().toFixed(2)})`;
+        });
+
+        // If she still manages to click/tap "Hindi", show the mini persuasion dashboard
+        noBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          openPersuadeModal(q.id);
+        });
+      }
     } else {
       const input = $('qActiveInput');
       input.focus();
@@ -684,6 +904,11 @@
     } else if (q.type === 'choice') {
       if (q.required && !val) {
         $('qError').textContent = 'Pumili muna ng isang sagot.';
+        return;
+      }
+    } else if (q.type === 'date_ask') {
+      if (q.required && !val) {
+        $('qError').textContent = 'Pindutin muna ang "Oo naman!" bago magpatuloy.';
         return;
       }
     }
@@ -1236,6 +1461,7 @@
       textarea: 'Long Message',
       choice: 'Multiple Choice',
       scale: '1–10 Scale',
+      date_ask: 'Date Invite (Magnetic)',
     };
 
     list.innerHTML = questions
@@ -1476,10 +1702,26 @@
     // Settings
     $('adminDedicationForm').addEventListener('submit', handleSaveDedication);
 
+    // Persuasion mini-dashboard buttons
+    $('persuadeYesBtn').addEventListener('click', () => {
+      if (dateAskState.questionId) {
+        acceptDateAsk(dateAskState.questionId);
+      } else {
+        closePersuadeModal();
+      }
+    });
+    $('persuadeNoBtn').addEventListener('click', () => {
+      dateAskState.noClicks += 1;
+      dateAskState.persuadeIdx = Math.min(dateAskState.persuadeIdx + 1, PERSUADE_STEPS.length - 1);
+      renderPersuadeStep();
+    });
+
     // Escape key closes topmost overlay
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if ($('recordDetailOverlay').classList.contains('open')) {
+      if ($('persuadeOverlay').classList.contains('open')) {
+        closePersuadeModal();
+      } else if ($('recordDetailOverlay').classList.contains('open')) {
         closeRecordDetail();
       } else if ($('adminDashOverlay').classList.contains('open')) {
         closeAdminDashboard();

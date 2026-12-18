@@ -474,6 +474,7 @@
                   <option value="textarea">Long Message</option>
                   <option value="choice">Multiple Choice</option>
                   <option value="scale">1–10 Smile Scale</option>
+                  <option value="date_ask">Date Invite (Magnetic Oo/Hindi)</option>
                 </select>
               </div>
               <div>
@@ -530,6 +531,33 @@
       <div class="q-footer">
         <button id="detailDeleteBtn" class="action-btn danger" type="button">Delete Record</button>
         <button id="detailCloseFooterBtn" class="action-btn primary" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mini Persuasion Dashboard (pops up if user taps "Hindi" on date invite) -->
+  <div id="persuadeOverlay" class="overlay" style="z-index:45;" role="dialog" aria-modal="true" aria-label="Wait a second">
+    <div class="glass-card persuade-card">
+      <div class="q-badge" id="persuadeBadge">Wait Lang &middot; 1/5</div>
+      <h3 class="q-title" style="padding-right:0;font-size:24px;">Sigurado ka na ba?</h3>
+      <div class="persuade-mini-stats">
+        <div class="persuade-stat">
+          <div class="persuade-stat-val" id="persuadeTries">1</div>
+          <div class="persuade-stat-lbl">Hindi Tries</div>
+        </div>
+        <div class="persuade-stat">
+          <div class="persuade-stat-val">100%</div>
+          <div class="persuade-stat-lbl">Libre Ko</div>
+        </div>
+        <div class="persuade-stat">
+          <div class="persuade-stat-val" id="persuadeChance">99%</div>
+          <div class="persuade-stat-lbl">Kilig Rate</div>
+        </div>
+      </div>
+      <div class="persuade-question" id="persuadeQuestion"></div>
+      <div class="persuade-actions">
+        <button type="button" id="persuadeYesBtn" class="action-btn primary full"></button>
+        <button type="button" id="persuadeNoBtn" class="action-btn full"></button>
       </div>
     </div>
   </div>
