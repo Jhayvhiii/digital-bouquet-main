@@ -3,14 +3,17 @@
 
   // ============================================================
   // 1. SUPABASE CONFIG (Para sa online database + Supabase Auth)
-  //    Sundan ang SETUP-ONLINE.md para makuha ang URL at Key.
-  //    Gamitin ang Publishable key (sb_publishable_...) o legacy anon key.
+  //    Sa Vercel, automatic itong kinukuha mula sa Environment Variables:
+  //      - SUPABASE_URL
+  //      - SUPABASE_PUBLISHABLE_KEY
+  //    (Binu-build ng build-config.js -> config.js sa deploy time.)
   //    HUWAG kailanman ilagay ang service_role / secret key dito!
   //    Kapag blanko, sa Local Mode (same device) muna ito gagana.
   // ============================================================
+  const ENV = window.__ENV__ || {};
   const SUPABASE_CONFIG = {
-    url: '', // Hal: 'https://xxxxxxxxxxxx.supabase.co'
-    publishableKey: '', // Hal: 'sb_publishable_...'
+    url: ENV.SUPABASE_URL || '',
+    publishableKey: ENV.SUPABASE_PUBLISHABLE_KEY || '',
   };
 
   // ============================================================
