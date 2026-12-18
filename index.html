@@ -463,7 +463,10 @@
       <button id="closeAdminDashBtn" class="card-close" type="button" aria-label="Close">&times;</button>
       <div class="admin-header">
         <div class="admin-heading">
-          <h2>Admin Dashboard</h2>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h2>Admin Dashboard</h2>
+            <span id="syncStatusBadge" class="sync-badge local">Local Mode (Same Device)</span>
+          </div>
           <p>Records ng mga sagot &middot; Digital Bouquet</p>
         </div>
         <div class="admin-header-actions">
@@ -504,6 +507,7 @@
             <input id="recordsSearchInput" class="field-input" type="search" placeholder="Search by name or answer..." />
           </div>
           <div class="toolbar-actions">
+            <button id="refreshRecordsBtn" class="action-btn sm" type="button">Refresh</button>
             <button id="exportCsvBtn" class="action-btn sm" type="button">Export CSV</button>
             <button id="exportJsonBtn" class="action-btn sm" type="button">Export JSON</button>
             <button id="importJsonBtn" class="action-btn sm" type="button">Import JSON</button>
@@ -574,9 +578,9 @@
           </form>
         </div>
         <div class="info-note">
-          <strong>Admin Credentials &amp; Storage Note:</strong><br />
-          • Para palitan ang username at password, i-edit ang <code>ADMIN_CONFIG</code> sa pinakataas ng file na <code>app.js</code>.<br />
-          • Ang mga records ay naka-save sa <code>localStorage</code> ng browser na ito (gumagana kahit offline). Kung ibang phone/device ang gagamitin niya, pwedeng i-click niya ang <em>Copy Answers</em> sa dulo, o sabihin mo lang sa akin kung gusto mo itong i-connect sa online database (gaya ng Firebase o Supabase).
+          <strong>Admin Credentials &amp; Online Sync:</strong><br />
+          • Para palitan ang username at password, i-edit ang <code>ADMIN_CONFIG</code> sa pinakataas ng <code>app.js</code>.<br />
+          • Para makita ang mga sagot niya kahit sa ibang phone/device, ilagay ang libreng Supabase <code>url</code> at <code>anonKey</code> sa <code>SUPABASE_CONFIG</code> sa <code>app.js</code> (sundan ang <code>SETUP-ONLINE.md</code>). Kapag naka-connect na, pati edits mo sa questions at dedication ay automatic na magsu-sync online.
         </div>
       </section>
     </div>

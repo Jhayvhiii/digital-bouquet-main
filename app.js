@@ -2,11 +2,22 @@
   'use strict';
 
   // ============================================================
-  // ADMIN CREDENTIALS (Dito mo palitan ang username at password)
+  // 1. ADMIN CREDENTIALS (Dito mo palitan ang username at password)
   // ============================================================
   const ADMIN_CONFIG = {
     username: 'admin',
     password: 'password123',
+  };
+
+  // ============================================================
+  // 2. CLOUD DATABASE (Supabase — para makita ang sagot kahit
+  //    sa ibang phone/device siya sumagot)
+  //    Sundan ang SETUP-ONLINE.md para makuha ang URL at Key.
+  //    Kapag blanko, sa localStorage (same device) muna magse-save.
+  // ============================================================
+  const SUPABASE_CONFIG = {
+    url: '', // Hal: 'https://xxxxxxxxxxxx.supabase.co'
+    anonKey: '', // Hal: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'
   };
 
   // ============================================================
@@ -154,18 +165,17 @@
       localStorage.setItem(key, JSON.stringify(value));
       return true;
     } catch (_) {
-      showToast('Hindi ma-save sa browser storage.');
       return false;
     }
   }
 
-  function getQuestions() {
+  function getLocalQuestions() {
     const saved = loadJSON(KEYS.questions, null);
     if (Array.isArray(saved) && saved.length > 0) return saved;
     return DEFAULT_QUESTIONS.map((q) => ({ ...q, options: q.options ? [...q.options] : undefined }));
   }
 
-  function getRecords() {
+  function getLocalRecords() {
     const saved = loadJSON(KEYS.records, []);
     return Array.isArray(saved) ? saved : [];
   }
@@ -211,7 +221,7 @@
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
   }
 
   function syncBodyOverlayClass() {
@@ -224,6 +234,167 @@
   }
 
   // ============================================================
+  // SUPABASE CLOUD STORAGE ADAPTER (REST API via fetch)
+  // ============================================================
+  let cloudConnected = false;
+
+  function isCloudEnabled() {
+    return Boolean(SUPABASE_CONFIG.url.trim() && SUPABASE_CONFIG.anonKey.trim());
+  }
+
+  function supabaseBaseUrl() {
+    return SUPABASE_CONFIG.url.trim().replace(/\/+$/, '');
+  }
+
+  async function sbRequest(path, { method = 'GET', body, prefer } = {}) {
+    const headers = {
+      apikey: SUPABASE_CONFIG.anonKey.trim(),
+      Authorization: `Bearer ${SUPABASE_CONFIG.anonKey.trim()}`,
+    };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (prefer) headers['Prefer'] = prefer;
+
+    const res = await fetch(`${supabaseBaseUrl()}/rest/v1/${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Supabase ${res.status}: ${text || res.statusText}`);
+    }
+
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      return res.json();
+    }
+    return null;
+  }
+
+  function updateSyncBadge() {
+    const badge = $('syncStatusBadge');
+    if (!badge) return;
+    if (!isCloudEnabled()) {
+      badge.textContent = 'Local Mode (Same Device)';
+      badge.className = 'sync-badge local';
+    } else if (cloudConnected) {
+      badge.textContent = 'Online Sync Active';
+      badge.className = 'sync-badge online';
+    } else {
+      badge.textContent = 'Connecting to Cloud...';
+      badge.className = 'sync-badge local';
+    }
+  }
+
+  function mapRowToRecord(row) {
+    return {
+      id: row.id,
+      createdAt: row.created_at || row.createdAt,
+      name: row.name || 'Anonymous',
+      smileScore: row.smile_score !== undefined ? row.smile_score : row.smileScore ?? null,
+      entries: Array.isArray(row.entries) ? row.entries : [],
+    };
+  }
+
+  function mapRecordToRow(rec) {
+    return {
+      id: rec.id,
+      created_at: rec.createdAt,
+      name: rec.name,
+      smile_score: rec.smileScore,
+      entries: rec.entries,
+    };
+  }
+
+  async function syncSettingsFromCloud() {
+    if (!isCloudEnabled()) return;
+    try {
+      const rows = await sbRequest('bouquet_settings?select=key,value');
+      cloudConnected = true;
+      updateSyncBadge();
+      if (!Array.isArray(rows)) return;
+      for (const row of rows) {
+        if (row.key === 'questions' && Array.isArray(row.value) && row.value.length > 0) {
+          saveJSON(KEYS.questions, row.value);
+        } else if (row.key === 'dedication' && typeof row.value === 'string' && row.value.trim()) {
+          try {
+            localStorage.setItem(KEYS.dedication, row.value);
+          } catch (_) {}
+          if (typeof window.setBouquetDedication === 'function') {
+            window.setBouquetDedication(row.value);
+          }
+        }
+      }
+    } catch (err) {
+      cloudConnected = false;
+      updateSyncBadge();
+      console.warn('Cloud settings sync failed:', err);
+    }
+  }
+
+  async function saveSettingToCloud(key, value) {
+    if (!isCloudEnabled()) return;
+    await sbRequest('bouquet_settings', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates',
+      body: { key, value, updated_at: new Date().toISOString() },
+    });
+  }
+
+  async function deleteSettingFromCloud(key) {
+    if (!isCloudEnabled()) return;
+    await sbRequest(`bouquet_settings?key=eq.${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async function fetchRecords() {
+    if (!isCloudEnabled()) return getLocalRecords();
+    const rows = await sbRequest('bouquet_records?select=*&order=created_at.desc');
+    cloudConnected = true;
+    updateSyncBadge();
+    const records = Array.isArray(rows) ? rows.map(mapRowToRecord) : [];
+    saveJSON(KEYS.records, records);
+    return records;
+  }
+
+  async function insertRecord(record) {
+    // Always keep a local copy as safety net
+    const local = getLocalRecords();
+    local.unshift(record);
+    saveJSON(KEYS.records, local);
+
+    if (!isCloudEnabled()) return { savedToCloud: false };
+    await sbRequest('bouquet_records', {
+      method: 'POST',
+      body: mapRecordToRow(record),
+    });
+    cloudConnected = true;
+    updateSyncBadge();
+    return { savedToCloud: true };
+  }
+
+  async function removeRecordById(id) {
+    const local = getLocalRecords().filter((r) => r.id !== id);
+    saveJSON(KEYS.records, local);
+    if (isCloudEnabled()) {
+      await sbRequest(`bouquet_records?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    }
+  }
+
+  async function clearAllRecordsStore() {
+    saveJSON(KEYS.records, []);
+    if (isCloudEnabled()) {
+      await sbRequest('bouquet_records?id=neq.__none__', {
+        method: 'DELETE',
+      });
+    }
+  }
+
+  // ============================================================
   // USER QUESTIONNAIRE STATE & RENDERING
   // ============================================================
   const qState = {
@@ -231,14 +402,17 @@
     questions: [],
     answers: {},
     lastSavedRecord: null,
+    isSubmitting: false,
   };
 
-  function openQuestionModal() {
+  async function openQuestionModal() {
     hideNudge();
-    qState.questions = getQuestions();
+    await syncSettingsFromCloud();
+    qState.questions = getLocalQuestions();
     qState.answers = {};
     qState.step = -1;
     qState.lastSavedRecord = null;
+    qState.isSubmitting = false;
     renderQuestionStep();
     $('questionOverlay').classList.add('open');
     syncBodyOverlayClass();
@@ -436,6 +610,7 @@
     }
 
     $('qBackBtn').addEventListener('click', () => {
+      if (qState.isSubmitting) return;
       qState.step -= 1;
       renderQuestionStep();
     });
@@ -444,6 +619,7 @@
   }
 
   function handleQuestionNext() {
+    if (qState.isSubmitting) return;
     const q = qState.questions[qState.step];
     const val = qState.answers[q.id];
 
@@ -469,7 +645,17 @@
     }
   }
 
-  function submitAnswers() {
+  async function submitAnswers() {
+    if (qState.isSubmitting) return;
+    qState.isSubmitting = true;
+
+    const nextBtn = $('qNextBtn');
+    if (nextBtn) {
+      nextBtn.disabled = true;
+      nextBtn.textContent = 'Sending...';
+    }
+    $('qError').textContent = '';
+
     const nameQ = qState.questions.find((q) => q.id === 'q_name') || qState.questions.find((q) => q.type === 'text');
     const smileQ = qState.questions.find((q) => q.type === 'scale');
     const nameVal = nameQ ? String(qState.answers[nameQ.id] || '').trim() : '';
@@ -489,17 +675,25 @@
       entries,
     };
 
-    const records = getRecords();
-    records.unshift(record);
-    saveJSON(KEYS.records, records);
-
-    qState.lastSavedRecord = record;
-    qState.step = qState.questions.length;
-    renderQuestionStep();
-    showToast('Na-save na ang mga sagot mo!');
-
-    const pulse = $('qPulseDot');
-    if (pulse) pulse.classList.add('hidden');
+    try {
+      const res = await insertRecord(record);
+      qState.lastSavedRecord = record;
+      qState.step = qState.questions.length;
+      qState.isSubmitting = false;
+      renderQuestionStep();
+      showToast(res.savedToCloud ? 'Na-send na online ang mga sagot mo!' : 'Na-save na ang mga sagot mo!');
+      const pulse = $('qPulseDot');
+      if (pulse) pulse.classList.add('hidden');
+    } catch (err) {
+      console.error('Failed to save record:', err);
+      qState.isSubmitting = false;
+      // Still saved locally as backup, but let user retry or copy
+      if (nextBtn) {
+        nextBtn.disabled = false;
+        nextBtn.innerHTML = 'Try Again &#10084;';
+      }
+      $('qError').textContent = 'Nagkaproblema sa internet habang nagse-send. Pakisubukan ulit.';
+    }
   }
 
   function copyLastSummary() {
@@ -563,6 +757,7 @@
   // ============================================================
   let activeAdminTab = 'records';
   let searchQuery = '';
+  let cachedAdminRecords = [];
 
   function openAdminEntry() {
     hideNudge();
@@ -602,10 +797,38 @@
     }
   }
 
-  function openAdminDashboard() {
+  async function openAdminDashboard() {
     $('adminDashOverlay').classList.add('open');
     syncBodyOverlayClass();
-    renderAdminDashboard();
+    updateSyncBadge();
+    await refreshAdminData(false);
+  }
+
+  async function refreshAdminData(showFeedback = true) {
+    const refreshBtn = $('refreshRecordsBtn');
+    if (refreshBtn) {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = 'Loading...';
+    }
+    try {
+      await syncSettingsFromCloud();
+      cachedAdminRecords = await fetchRecords();
+      if (showFeedback) {
+        showToast(isCloudEnabled() ? 'Na-refresh mula sa cloud!' : 'Na-refresh ang local records.');
+      }
+    } catch (err) {
+      console.error('Failed to refresh records:', err);
+      cachedAdminRecords = getLocalRecords();
+      cloudConnected = false;
+      updateSyncBadge();
+      showToast('Hindi makakonekta sa cloud — ipinapakita ang local cache.');
+    } finally {
+      if (refreshBtn) {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = 'Refresh';
+      }
+      renderAdminDashboard();
+    }
   }
 
   function closeAdminDashboard() {
@@ -630,8 +853,8 @@
   }
 
   function renderAdminDashboard() {
-    const records = getRecords();
-    const questions = getQuestions();
+    const records = cachedAdminRecords;
+    const questions = getLocalQuestions();
 
     // Stats
     $('statTotalRecords').textContent = records.length;
@@ -641,6 +864,8 @@
     const avgScore = scores.length > 0 ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) + ' / 10' : '—';
     $('statAvgSmile').textContent = avgScore;
     $('statTotalQuestions').textContent = questions.length;
+
+    updateSyncBadge();
 
     // Tabs active state
     document.querySelectorAll('.admin-tab').forEach((tab) => {
@@ -740,7 +965,7 @@
   let viewingRecordId = null;
 
   function openRecordDetail(id) {
-    const rec = getRecords().find((r) => r.id === id);
+    const rec = cachedAdminRecords.find((r) => r.id === id);
     if (!rec) return;
     viewingRecordId = id;
 
@@ -767,54 +992,61 @@
     syncBodyOverlayClass();
   }
 
-  function deleteRecord(id) {
+  async function deleteRecord(id) {
     if (!confirm('Sigurado ka bang gusto mong i-delete ang record na ito?')) return;
-    const records = getRecords().filter((r) => r.id !== id);
-    saveJSON(KEYS.records, records);
-    if (viewingRecordId === id) closeRecordDetail();
-    renderAdminDashboard();
-    showToast('Na-delete na ang record.');
+    try {
+      await removeRecordById(id);
+      cachedAdminRecords = cachedAdminRecords.filter((r) => r.id !== id);
+      if (viewingRecordId === id) closeRecordDetail();
+      renderAdminDashboard();
+      showToast('Na-delete na ang record.');
+    } catch (err) {
+      console.error(err);
+      showToast('Hindi ma-delete sa cloud.');
+    }
   }
 
-  function clearAllRecords() {
-    const records = getRecords();
-    if (records.length === 0) {
+  async function clearAllRecords() {
+    if (cachedAdminRecords.length === 0) {
       showToast('Wala nang records na ide-delete.');
       return;
     }
-    if (!confirm(`I-delete lahat ng ${records.length} record(s)? Hindi na ito maibabalik.`)) return;
-    saveJSON(KEYS.records, []);
-    renderAdminDashboard();
-    showToast('Na-clear na lahat ng records.');
+    if (!confirm(`I-delete lahat ng ${cachedAdminRecords.length} record(s)? Hindi na ito maibabalik.`)) return;
+    try {
+      await clearAllRecordsStore();
+      cachedAdminRecords = [];
+      renderAdminDashboard();
+      showToast('Na-clear na lahat ng records.');
+    } catch (err) {
+      console.error(err);
+      showToast('Hindi ma-clear ang cloud records.');
+    }
   }
 
   function exportRecordsJSON() {
-    const records = getRecords();
-    if (records.length === 0) {
+    if (cachedAdminRecords.length === 0) {
       showToast('Wala pang records na mae-export.');
       return;
     }
-    const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(cachedAdminRecords, null, 2)], { type: 'application/json' });
     downloadBlob(blob, `bouquet-records-${new Date().toISOString().slice(0, 10)}.json`);
     showToast('Na-export na ang JSON file.');
   }
 
   function exportRecordsCSV() {
-    const records = getRecords();
-    if (records.length === 0) {
+    if (cachedAdminRecords.length === 0) {
       showToast('Wala pang records na mae-export.');
       return;
     }
-    // Gather all unique question labels across records
     const qLabels = [];
-    for (const rec of records) {
+    for (const rec of cachedAdminRecords) {
       for (const e of rec.entries) {
         if (!qLabels.includes(e.question)) qLabels.push(e.question);
       }
     }
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const header = ['Name', 'Submitted At', 'Smile Score', ...qLabels].map(esc).join(',');
-    const lines = records.map((rec) => {
+    const lines = cachedAdminRecords.map((rec) => {
       const map = new Map(rec.entries.map((e) => [e.question, e.answer]));
       const row = [rec.name, formatDate(rec.createdAt), rec.smileScore ?? '', ...qLabels.map((l) => map.get(l) ?? '')];
       return row.map(esc).join(',');
@@ -840,26 +1072,34 @@
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const parsed = JSON.parse(String(reader.result));
         if (!Array.isArray(parsed)) throw new Error('Invalid format');
-        const existing = getRecords();
-        const existingIds = new Set(existing.map((r) => r.id));
-        let added = 0;
+        const existingIds = new Set(cachedAdminRecords.map((r) => r.id));
+        const toAdd = [];
         for (const item of parsed) {
           if (item && Array.isArray(item.entries) && !existingIds.has(item.id)) {
-            existing.push(item);
+            toAdd.push(item);
             existingIds.add(item.id);
-            added++;
           }
         }
-        existing.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-        saveJSON(KEYS.records, existing);
+        if (toAdd.length > 0 && isCloudEnabled()) {
+          await sbRequest('bouquet_records', {
+            method: 'POST',
+            prefer: 'resolution=ignore-duplicates',
+            body: toAdd.map(mapRecordToRow),
+          });
+        }
+        cachedAdminRecords = [...toAdd, ...cachedAdminRecords].sort(
+          (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+        );
+        saveJSON(KEYS.records, cachedAdminRecords);
         renderAdminDashboard();
-        showToast(`Na-import ang ${added} bagong record(s).`);
-      } catch (_) {
-        showToast('Invalid JSON file.');
+        showToast(`Na-import ang ${toAdd.length} bagong record(s).`);
+      } catch (err) {
+        console.error(err);
+        showToast('Invalid JSON file o error sa cloud import.');
       }
       e.target.value = '';
     };
@@ -900,8 +1140,8 @@
       .join('');
 
     list.querySelectorAll('[data-del-q]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const current = getQuestions();
+      btn.addEventListener('click', async () => {
+        const current = getLocalQuestions();
         if (current.length <= 1) {
           showToast('Kailangan may matirang kahit 1 tanong.');
           return;
@@ -909,13 +1149,19 @@
         if (!confirm('Alisin ang tanong na ito?')) return;
         const next = current.filter((q) => q.id !== btn.dataset.delQ);
         saveJSON(KEYS.questions, next);
+        try {
+          await saveSettingToCloud('questions', next);
+          showToast('Na-remove ang tanong.');
+        } catch (err) {
+          console.error(err);
+          showToast('Na-remove locally, pero hindi na-sync sa cloud.');
+        }
         renderAdminDashboard();
-        showToast('Na-remove ang tanong.');
       });
     });
   }
 
-  function handleAddQuestion(e) {
+  async function handleAddQuestion(e) {
     e.preventDefault();
     const label = $('newQLabel').value.trim();
     const type = $('newQType').value;
@@ -953,23 +1199,36 @@
       newQ.placeholder = 'Isulat ang sagot mo...';
     }
 
-    const questions = getQuestions();
+    const questions = getLocalQuestions();
     questions.push(newQ);
     saveJSON(KEYS.questions, questions);
+
+    try {
+      await saveSettingToCloud('questions', questions);
+      showToast('Nadagdag na ang bagong tanong!');
+    } catch (err) {
+      console.error(err);
+      showToast('Nadagdag locally, pero hindi na-sync sa cloud.');
+    }
 
     $('addQuestionForm').reset();
     $('newQOptionsWrap').classList.add('hidden');
     renderAdminDashboard();
-    showToast('Nadagdag na ang bagong tanong!');
   }
 
-  function resetDefaultQuestions() {
+  async function resetDefaultQuestions() {
     if (!confirm('Ibalik sa original default questions?')) return;
     try {
       localStorage.removeItem(KEYS.questions);
     } catch (_) {}
+    try {
+      await deleteSettingFromCloud('questions');
+      showToast('Naibalik na sa default questions.');
+    } catch (err) {
+      console.error(err);
+      showToast('Naibalik locally, pero hindi na-sync sa cloud.');
+    }
     renderAdminDashboard();
-    showToast('Naibalik na sa default questions.');
   }
 
   // ============================================================
@@ -981,7 +1240,7 @@
     $('adminDedicationInput').value = current;
   }
 
-  function handleSaveDedication(e) {
+  async function handleSaveDedication(e) {
     e.preventDefault();
     const val = $('adminDedicationInput').value.trim() || 'sending digital flowers that never wilt';
     try {
@@ -993,13 +1252,22 @@
       const dedEl = $('dedication');
       if (dedEl) dedEl.textContent = val;
     }
-    showToast('Na-update na ang dedication message!');
+    try {
+      await saveSettingToCloud('dedication', val);
+      showToast('Na-update na ang dedication message!');
+    } catch (err) {
+      console.error(err);
+      showToast('Na-update locally, pero hindi na-sync sa cloud.');
+    }
   }
 
   // ============================================================
   // INIT & EVENT WIRING
   // ============================================================
   function init() {
+    // Sync cloud dedication/questions in the background on load
+    syncSettingsFromCloud();
+
     // User buttons
     $('openQuestionsBtn').addEventListener('click', openQuestionModal);
     $('closeQuestionBtn').addEventListener('click', closeQuestionModal);
@@ -1043,8 +1311,9 @@
     // Records toolbar
     $('recordsSearchInput').addEventListener('input', (e) => {
       searchQuery = e.target.value;
-      renderRecordsTable(getRecords());
+      renderRecordsTable(cachedAdminRecords);
     });
+    $('refreshRecordsBtn').addEventListener('click', () => refreshAdminData(true));
     $('exportCsvBtn').addEventListener('click', exportRecordsCSV);
     $('exportJsonBtn').addEventListener('click', exportRecordsJSON);
     $('importJsonBtn').addEventListener('click', () => $('importJsonInput').click());
